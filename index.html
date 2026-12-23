@@ -174,6 +174,29 @@
       margin-bottom: 2px;
     }
 
+    .emoji-area {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding: 10px;
+      background: #181818;
+      border-top: 1px solid #333;
+      max-height: 120px;
+      overflow-y: auto;
+    }
+
+    .emoji-button {
+      min-width: 36px;
+      padding: 7px;
+      font-size: 19px;
+      border: 1px solid #333;
+      background: #242424;
+    }
+
+    .emoji-button:hover {
+      background: #3a3a3a;
+    }
+
     .error {
       margin: 0;
       min-height: 16px;
@@ -211,10 +234,12 @@
 
       <section class="chat-main">
         <div id="messages" class="messages"></div>
-        <form id="message-form" class="composer">
-          <input type="text" id="message-input" placeholder="Mensagem" required />
-          <button type="submit">Enviar</button>
-        </form>
+        <div class="composer">
+          <button id="emoji-toggle" type="button" title="Emojis">😀</button>
+          <input type="text" id="message-input" placeholder="Mensagem" />
+          <button id="send-btn" type="button">Enviar</button>
+        </div>
+        <div id="emoji-area" class="emoji-area hidden"></div>
       </section>
     </div>
   </main>
@@ -237,8 +262,118 @@
     const onlineCount = document.getElementById("online-count");
     const userListEl = document.getElementById("user-list");
     const messagesEl = document.getElementById("messages");
-    const messageForm = document.getElementById("message-form");
     const messageInput = document.getElementById("message-input");
+    const sendBtn = document.getElementById("send-btn");
+    const emojiToggle = document.getElementById("emoji-toggle");
+    const emojiArea = document.getElementById("emoji-area");
+
+    const emojis = [
+      "😀", "😃", "😄", "😁", "😆", "😅", "😂", "🤣",
+      "😊", "😇", "🙂", "🙃", "😉", "😍", "🥰", "😘",
+      "😎", "🤔", "😭", "😡", "😱", "🥳", "🤠", "👋",
+      "👍", "👎", "👏", "🙏", "❤️", "💔", "🔥", "⭐",
+      "💀", "👻", "🎮", "🎉", "💯", "☀️", "🌙", "⚡"
+    ];
+
+    const HISTORY_KEY = "crackzap_history_v1";
+    let chatHistory = [];
+
+    function loadHistory() {
+      try {
+        const saved = localStorage.getItem(HISTORY_KEY);
+        chatHistory = saved ? JSON.parse(saved) : [];
+        if (!Array.isArray(chatHistory)) chatHistory = [];
+      } catch {
+        chatHistory = [];
+      }
+    }
+
+    function saveHistory() {
+      try {
+        localStorage.setItem(HISTORY_KEY, JSON.stringify(chatHistory));
+      } catch (error) {
+        console.warn("Não foi possível salvar o histórico:", error);
+      }
+    }
+
+    function addToHistory(message) {
+      if (!message || !message.text || !message.name) return;
+
+      const last = chatHistory[chatHistory.length - 1];
+      if (last && last.id && message.id && last.id === message.id) return;
+
+      chatHistory.push({
+        id: message.id || `${Date.now()}-${Math.random()}`,
+        name: message.name,
+        text: message.text,
+        time: message.time || ""
+      });
+
+      if (chatHistory.length > 1000) chatHistory = chatHistory.slice(-1000);
+      saveHistory();
+    }
+
+    function showHistory(history) {
+      if (!Array.isArray(history)) return;
+      chatHistory = history.slice(-1000);
+      saveHistory();
+      messagesEl.innerHTML = "";
+      for (const message of chatHistory) {
+        appendMessage(message, false);
+      }
+    }
+
+    function buildEmojiPicker() {
+      for (const emoji of emojis) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "emoji-button";
+        button.textContent = emoji;
+        button.title = emoji;
+        button.addEventListener("click", () => {
+          const start = messageInput.selectionStart ?? messageInput.value.length;
+          const end = messageInput.selectionEnd ?? messageInput.value.length;
+          const before = messageInput.value.slice(0, start);
+          const after = messageInput.value.slice(end);
+          messageInput.value = before + emoji + after;
+          messageInput.focus();
+          const cursor = start + emoji.length;
+          messageInput.setSelectionRange(cursor, cursor);
+        });
+        emojiArea.appendChild(button);
+      }
+    }
+
+    function sendMessage() {
+      const messageText = messageInput.value.trim();
+      if (!messageText) return;
+
+      const payload = {
+        type: "chat",
+        id: `${Date.now()}-${myId}`,
+        name: currentName,
+        text: messageText,
+        time: new Date().toLocaleTimeString("pt-BR", {
+          hour: "2-digit",
+          minute: "2-digit"
+        }),
+        auth: currentPassword
+      };
+
+      if (isHost) {
+        addToHistory(payload);
+        appendMessage(payload, false);
+        broadcastFromHost(payload);
+      } else if (hostConn && hostConn.open) {
+        hostConn.send(payload);
+      } else {
+        statusText.textContent = "Sem conexão com a sala";
+        return;
+      }
+
+      messageInput.value = "";
+      messageInput.focus();
+    }
 
     let currentPassword = "";
     let currentName = "";
@@ -270,7 +405,8 @@
       }
     }
 
-    function appendMessage({ name, text, time }) {
+    function appendMessage({ name, text, time }, save = true) {
+      if (save) addToHistory({ name, text, time });
       const item = document.createElement("div");
       item.className = "msg";
 
@@ -323,10 +459,16 @@
           if (data.type === "join") {
             onlineUsers.set(conn.peer, data.name || "Anonimo");
             syncUsersFromHost();
+            conn.send({
+              type: "history",
+              history: chatHistory,
+              auth: currentPassword
+            });
           }
 
           if (data.type === "chat") {
-            appendMessage(data);
+            addToHistory(data);
+            appendMessage(data, false);
             broadcastFromHost(data);
           }
         });
@@ -376,6 +518,10 @@
             renderUsers();
           }
 
+          if (data.type === "history") {
+            showHistory(data.history);
+          }
+
           if (data.type === "chat") {
             appendMessage(data);
           }
@@ -417,10 +563,27 @@
       currentName = name;
       currentPassword = pwd;
       authError.textContent = "";
+      loadHistory();
       authScreen.classList.add("hidden");
       chatScreen.classList.remove("hidden");
+      showHistory(chatHistory);
       startHost();
     }
+
+    buildEmojiPicker();
+
+    emojiToggle.addEventListener("click", () => {
+      emojiArea.classList.toggle("hidden");
+    });
+
+    sendBtn.addEventListener("click", sendMessage);
+
+    messageInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        sendMessage();
+      }
+    });
 
     unlockBtn.addEventListener("click", unlock);
     nameInput.addEventListener("keydown", (e) => {
@@ -430,28 +593,7 @@
       if (e.key === "Enter") unlock();
     });
 
-    messageForm.addEventListener("submit", (e) => {
-      e.preventDefault();
-      const text = messageInput.value.trim();
-      if (!text) return;
 
-      const payload = {
-        type: "chat",
-        name: currentName,
-        text,
-        time: new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
-        auth: currentPassword
-      };
-
-      if (isHost) {
-        appendMessage(payload);
-        broadcastFromHost(payload);
-      } else if (hostConn && hostConn.open) {
-        hostConn.send(payload);
-      }
-
-      messageInput.value = "";
-    });
   </script>
 </body>
 </html>
