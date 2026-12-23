@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Crackzap</title>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <style>
+    * {
+      box-sizing: border-box;
+      font-family: Arial, sans-serif;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background: #121212;
+      color: #e5e5e5;
+      padding: 16px;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    .panel {
+      width: 100%;
+      max-width: 820px;
+      background: #1c1c1c;
+      border: 1px solid #333;
+    }
+
+    .auth-panel {
+      max-width: 360px;
+    }
+
+    .panel-header {
+      padding: 10px 12px;
+      background: #242424;
+      border-bottom: 1px solid #333;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    .panel-body {
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .chat-layout {
+      display: grid;
+      grid-template-columns: 200px 1fr;
+      height: 480px;
+    }
+
+    .sidebar {
+      border-right: 1px solid #333;
+      background: #181818;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .sidebar-title {
+      padding: 10px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      color: #9e9e9e;
+      border-bottom: 1px solid #333;
+      text-transform: uppercase;
+    }
+
+    .user-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .user-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 8px;
+      background: #202020;
+      border: 1px solid #2b2b2b;
+      font-size: 13px;
+      word-break: break-word;
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #3aa757;
+      flex-shrink: 0;
+    }
+
+    .chat-main {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+    }
+
+    .messages {
+      flex: 1;
+      overflow-y: auto;
+      background: #141414;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .composer {
+      display: flex;
+      gap: 8px;
+      padding: 10px;
+      border-top: 1px solid #333;
+      background: #1c1c1c;
+    }
+
+    .composer input {
+      flex: 1;
+    }
+
+    label {
+      font-size: 12px;
+      color: #b5b5b5;
+    }
+
+    input,
+    button {
+      padding: 8px;
+      font-size: 14px;
+      border: 1px solid #3a3a3a;
+      background: #141414;
+      color: #e5e5e5;
+      outline: none;
+    }
+
+    input:focus {
+      border-color: #666;
+    }
+
+    button {
+      background: #2a2a2a;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    button:hover {
+      background: #353535;
+    }
+
+    .msg {
+      padding: 6px 8px;
+      border-bottom: 1px solid #222;
+      word-break: break-word;
+      font-size: 14px;
+    }
+
+    .msg-meta {
+      font-size: 11px;
+      color: #999;
+      margin-bottom: 2px;
+    }
+
+    .error {
+      margin: 0;
+      min-height: 16px;
+      font-size: 12px;
+      color: #d9534f;
+    }
+  </style>
+</head>
+<body>
+  <section id="auth-screen" class="panel auth-panel">
+    <header class="panel-header">Crackzap - Acesso</header>
+    <div class="panel-body">
+      <label for="name-input">Nome</label>
+      <input type="text" id="name-input" maxlength="24" autocomplete="off" />
+
+      <label for="password-input">Senha</label>
+      <input type="password" id="password-input" autocomplete="off" />
+
+      <button id="unlock-btn" type="button">Entrar</button>
+      <p id="auth-error" class="error"></p>
+    </div>
+  </section>
+
+  <main id="chat-screen" class="panel hidden">
+    <header class="panel-header">
+      <span>Crackzap</span>
+      <span id="status-text">Conectando...</span>
+    </header>
+
+    <div class="chat-layout">
+      <aside class="sidebar">
+        <div class="sidebar-title">Online (<span id="online-count">0</span>)</div>
+        <div id="user-list" class="user-list"></div>
+      </aside>
+
+      <section class="chat-main">
+        <div id="messages" class="messages"></div>
+        <form id="message-form" class="composer">
+          <input type="text" id="message-input" placeholder="Mensagem" required />
+          <button type="submit">Enviar</button>
+        </form>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    const CONFIG = {
+      accessKey: "miniskeleton0102",
+      hostId: "crackzap-sala-unica-main",
+      peerOptions: { debug: 0 }
+    };
+
+    const authScreen = document.getElementById("auth-screen");
+    const chatScreen = document.getElementById("chat-screen");
+    const nameInput = document.getElementById("name-input");
+    const passwordInput = document.getElementById("password-input");
+    const unlockBtn = document.getElementById("unlock-btn");
+    const authError = document.getElementById("auth-error");
+
+    const statusText = document.getElementById("status-text");
+    const onlineCount = document.getElementById("online-count");
+    const userListEl = document.getElementById("user-list");
+    const messagesEl = document.getElementById("messages");
+    const messageForm = document.getElementById("message-form");
+    const messageInput = document.getElementById("message-input");
+
+    let currentPassword = "";
+    let currentName = "";
+    let myId = "";
+    let isHost = false;
+    let peer = null;
+    let hostConn = null;
+
+    const connections = new Map();
+    const onlineUsers = new Map();
+
+    function renderUsers() {
+      userListEl.innerHTML = "";
+      const entries = Array.from(onlineUsers.entries());
+      onlineCount.textContent = String(entries.length);
+
+      for (const [id, name] of entries) {
+        const item = document.createElement("div");
+        item.className = "user-item";
+
+        const dot = document.createElement("span");
+        dot.className = "dot";
+
+        const label = document.createElement("span");
+        label.textContent = id === myId ? `${name} (voce)` : name;
+
+        item.append(dot, label);
+        userListEl.appendChild(item);
+      }
+    }
+
+    function appendMessage({ name, text, time }) {
+      const item = document.createElement("div");
+      item.className = "msg";
+
+      const meta = document.createElement("div");
+      meta.className = "msg-meta";
+      meta.textContent = `${name} • ${time}`;
+
+      const body = document.createElement("div");
+      body.textContent = text;
+
+      item.append(meta, body);
+      messagesEl.appendChild(item);
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+
+    function broadcastFromHost(packet) {
+      for (const conn of connections.values()) {
+        if (conn.open) {
+          conn.send(packet);
+        }
+      }
+    }
+
+    function syncUsersFromHost() {
+      const users = Array.from(onlineUsers.entries()).map(([id, name]) => ({ id, name }));
+      const packet = { type: "users", users, auth: currentPassword };
+      broadcastFromHost(packet);
+      renderUsers();
+    }
+
+    function startHost() {
+      isHost = true;
+      peer = new Peer(CONFIG.hostId, CONFIG.peerOptions);
+
+      peer.on("open", (id) => {
+        myId = id;
+        onlineUsers.set(myId, currentName);
+        statusText.textContent = "Online";
+        renderUsers();
+      });
+
+      peer.on("connection", (conn) => {
+        conn.on("open", () => {
+          connections.set(conn.peer, conn);
+        });
+
+        conn.on("data", (data) => {
+          if (!data || data.auth !== currentPassword) return;
+
+          if (data.type === "join") {
+            onlineUsers.set(conn.peer, data.name || "Anonimo");
+            syncUsersFromHost();
+          }
+
+          if (data.type === "chat") {
+            appendMessage(data);
+            broadcastFromHost(data);
+          }
+        });
+
+        conn.on("close", () => {
+          connections.delete(conn.peer);
+          onlineUsers.delete(conn.peer);
+          syncUsersFromHost();
+        });
+      });
+
+      peer.on("error", (err) => {
+        if (err.type === "unavailable-id") {
+          peer.destroy();
+          startClient();
+          return;
+        }
+        statusText.textContent = `Erro: ${err.type || "peer"}`;
+      });
+    }
+
+    function startClient() {
+      isHost = false;
+      peer = new Peer(CONFIG.peerOptions);
+
+      peer.on("open", (id) => {
+        myId = id;
+        onlineUsers.clear();
+        onlineUsers.set(myId, currentName);
+        renderUsers();
+
+        hostConn = peer.connect(CONFIG.hostId, { reliable: true });
+
+        hostConn.on("open", () => {
+          statusText.textContent = "Online";
+          hostConn.send({ type: "join", name: currentName, auth: currentPassword });
+        });
+
+        hostConn.on("data", (data) => {
+          if (!data || data.auth !== currentPassword) return;
+
+          if (data.type === "users" && Array.isArray(data.users)) {
+            onlineUsers.clear();
+            for (const u of data.users) {
+              onlineUsers.set(u.id, u.name);
+            }
+            renderUsers();
+          }
+
+          if (data.type === "chat") {
+            appendMessage(data);
+          }
+        });
+
+        hostConn.on("close", () => {
+          statusText.textContent = "Reconectando...";
+          setTimeout(() => {
+            if (peer) peer.destroy();
+            startHost();
+          }, 800);
+        });
+      });
+
+      peer.on("error", (err) => {
+        statusText.textContent = `Erro: ${err.type || "peer"}`;
+      });
+    }
+
+    function unlock() {
+      const name = String(nameInput.value || "").trim().slice(0, 24);
+      const pwd = String(passwordInput.value || "").trim();
+
+      if (!name) {
+        authError.textContent = "Informe seu nome.";
+        return;
+      }
+
+      if (pwd !== CONFIG.accessKey) {
+        authError.textContent = "Senha incorreta.";
+        return;
+      }
+
+      if (typeof Peer === "undefined") {
+        authError.textContent = "PeerJS nao carregou.";
+        return;
+      }
+
+      currentName = name;
+      currentPassword = pwd;
+      authError.textContent = "";
+      authScreen.classList.add("hidden");
+      chatScreen.classList.remove("hidden");
+      startHost();
+    }
+
+    unlockBtn.addEventListener("click", unlock);
+    nameInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") unlock();
+    });
+    passwordInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") unlock();
+    });
+
+    messageForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const text = messageInput.value.trim();
+      if (!text) return;
+
+      const payload = {
+        type: "chat",
+        name: currentName,
+        text,
+        time: new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
+        auth: currentPassword
+      };
+
+      if (isHost) {
+        appendMessage(payload);
+        broadcastFromHost(payload);
+      } else if (hostConn && hostConn.open) {
+        hostConn.send(payload);
+      }
+
+      messageInput.value = "";
+    });
+  </script>
+</body>
+</html>
